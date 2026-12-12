@@ -111,3 +111,18 @@ def test_malformed_and_missing(monkeypatch):
             HASH,
             SERIAL,
         )
+
+
+def test_retry_cannot_outlive_test_mode(monkeypatch):
+    checks = []
+
+    def require():
+        if checks:
+            raise companion.CompanionError("lost Test Mode")
+        checks.append(True)
+
+    monkeypatch.setattr(companion, "require_safe", require)
+    sock = ScriptedSocket(None)
+    with pytest.raises(companion.CompanionError, match="lost Test Mode"):
+        x.identify(sock, HASH, SERIAL)
+    assert sock.sent == 1

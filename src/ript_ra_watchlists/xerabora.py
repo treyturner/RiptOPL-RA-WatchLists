@@ -32,6 +32,8 @@ def connection():
 def exchange(sock, command: str, prefix: bytes, attempts=3, previous=()) -> bytes:
     packet = f"{command} 0.0.0.0 0".encode("ascii")
     for attempt in range(attempts):
+        if prefix == b"RAA1 ":
+            companion.require_safe()
         sock.send(packet)
         deadline = time.monotonic() + min(0.5 * 2**attempt, 2)
         while (left := deadline - time.monotonic()) > 0:
@@ -78,7 +80,6 @@ def identify(sock, digest, serial):
     delay = 0.5
     retried = False
     for _ in range(40):
-        companion.require_safe()
         reply = exchange(sock, f"RAQ1 {digest} {serial}", b"RAA1 ")
         if reply == b"RAA1 WAIT":
             time.sleep(delay)

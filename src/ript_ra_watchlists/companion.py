@@ -51,6 +51,15 @@ def verify_services() -> str:
                 raise Incompatible("Unexpected companion image or service state")
             services[name] = item
         server = services["xerabora"]
+        mounts = server["Mounts"]
+        if (
+            len(mounts) != 1
+            or mounts[0]["Type"] != "volume"
+            or mounts[0]["Name"] != PROJECT + "_config"
+            or mounts[0]["Destination"] != "/config"
+            or not mounts[0]["RW"]
+        ):
+            raise CompanionError("Expected the private Compose configuration volume")
         if services["ui"]["HostConfig"]["NetworkMode"] != "container:" + server["Id"]:
             raise CompanionError("Unexpected companion UI network")
         ports = server["NetworkSettings"]["Ports"]
@@ -64,7 +73,8 @@ def verify_services() -> str:
 
 def request(path: str, body: str | None = None) -> dict:
     # Do not follow redirects or send local settings requests through an HTTP proxy.
-    conn = http.client.HTTPConnection(HOST, UI_PORT, timeout=4)
+    # v2.5 can suspend HTTP for 10 seconds after a dropped UDP transfer.
+    conn = http.client.HTTPConnection(HOST, UI_PORT, timeout=12)
     try:
         conn.request(
             "GET" if body is None else "POST",

@@ -51,3 +51,38 @@ def test_must_verify_mode(monkeypatch, state):
     state["diag"]["test"] = False
     with pytest.raises(c.CompanionError):
         c.require_safe()
+
+
+def test_refuse_shared_gameplay_volume(monkeypatch):
+    import json
+
+    names = ("xerabora", "ui")
+    image = "test@sha256:example"
+    services = {key: {"image": image} for key in names}
+
+    def docker(*args):
+        if "config" in args:
+            return json.dumps({"services": services})
+        if "ps" in args:
+            return "server\nui"
+        return json.dumps(
+            [
+                {
+                    "Config": {"Labels": {"com.docker.compose.service": name}, "Image": image},
+                    "State": {"Running": True},
+                    "Mounts": [
+                        {
+                            "Type": "volume",
+                            "Name": "gameplay_config",
+                            "Destination": "/config",
+                            "RW": True,
+                        }
+                    ],
+                }
+                for name in names
+            ]
+        )
+
+    monkeypatch.setattr(c, "docker", docker)
+    with pytest.raises(c.CompanionError, match="private Compose"):
+        c.verify_services()
