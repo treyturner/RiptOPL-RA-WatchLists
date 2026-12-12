@@ -2,6 +2,7 @@
 
 import json
 import ssl
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
@@ -9,12 +10,10 @@ from urllib.parse import parse_qs
 def game():
     icon = "https://retroachievements.org/Images/example.png"
     achievement = {
-        "ID": 1,
         "Title": "Example",
         "Description": "Synthetic",
         "Flags": 3,
         "Points": 5,
-        "MemAddr": "0xH001234=3_0x002234=7",
         "Author": "Tester",
         "BadgeName": "00000",
         "Created": 1600000000,
@@ -35,7 +34,9 @@ def game():
                 "Title": None,
                 "Type": "core",
                 "ImageIconUrl": icon,
-                "Achievements": [achievement],
+                "Achievements": [
+                    {**achievement, "ID": i, "MemAddr": f"0xH{i * 16:06x}=1"} for i in range(1, 241)
+                ],
                 "Leaderboards": [],
             }
         ],
@@ -61,6 +62,7 @@ class Handler(BaseHTTPRequestHandler):
                 "Permissions": 1,
             }
         elif route == "achievementsets":
+            time.sleep(1)  # Exercise WAIT and a second identification poll.
             result = game()
         else:
             self.send_error(400)
