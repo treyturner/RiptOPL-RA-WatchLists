@@ -1,0 +1,55 @@
+import argparse
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
+from .library import Batch
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="ript-ra-watchlists",
+        allow_abbrev=False,
+        description="Prepare PS2 watchlists using the private xeRAbora Test Mode companion.",
+    )
+    parser.add_argument(
+        "--root",
+        required=True,
+        type=Path,
+        action="append",
+        metavar="DIR",
+        help="one OPL library containing CD/ or DVD/",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="inspect locally without writing or contacting xeRAbora",
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="request replacements for existing lists, including hashless lists",
+    )
+    parser.add_argument(
+        "--export-games",
+        type=Path,
+        metavar="FILE",
+        help="merge verified mappings into a stopped gameplay companion's games file or staging copy",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="show serial and RA hash for each recognized image"
+    )
+    parser.add_argument("--version", action="version", version=version("ript-ra-watchlists"))
+    args = parser.parse_args(argv)
+    if len(args.root) != 1:
+        parser.error("supply exactly one --root")
+    args.root = args.root[0]
+    try:
+        try:
+            batch = Batch(**vars(args))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        return batch.run()
+    except KeyboardInterrupt:
+        print("Interrupted", file=sys.stderr)
+        return 130
