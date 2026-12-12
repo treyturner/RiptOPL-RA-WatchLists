@@ -14,3 +14,23 @@ def make_list():
         )
 
     return build
+
+
+@pytest.fixture
+def write_iso():
+    import io
+
+    import pycdlib
+
+    def write(path, serial="SLUS_200.64", exe=b"\x7fELFexample", cnf=None):
+        if cnf is None:
+            cnf = f"BOOT2 = cdrom0:\\{serial};1\r\n".encode()
+        disc = pycdlib.PyCdlib()
+        disc.new(interchange_level=3)
+        for filename, data in [("SYSTEM.CNF", cnf), (serial.upper(), exe)]:
+            disc.add_fp(io.BytesIO(data), len(data), iso_path=f"/{filename};1")
+        disc.write(str(path))
+        disc.close()
+        return path
+
+    return write
