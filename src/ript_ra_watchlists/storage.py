@@ -2,7 +2,7 @@
 
 import os
 import stat
-import tempfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,32 +63,33 @@ class Target:
         ):
             raise OSError(f"Output changed during run: {self.path}")
 
-    def publish(self, data: bytes):
+    def publish(self, data: bytes, *, mode=0o600):
         check_dir(self.path.parent)
         self.unchanged()
-        with tempfile.NamedTemporaryFile(
-            dir=self.path.parent, prefix=".ript-", delete=False
-        ) as out:
-            tmp = Path(out.name)
-            try:
+        tmp = self.path.parent / f".ript-{uuid.uuid4().hex}"
+        # Let the filesystem apply its normal umask / share policy to new lists.
+        # Existing targets remain private while staging until ownership is set.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(tmp, flags, 0o600 if self.before else mode)
+        try:
+            with os.fdopen(fd, "wb") as out:
                 out.write(data)
                 out.flush()
                 if self.before and os.name == "posix":
-                    own = os.fstat(out.fileno())
+                    own = os.fstat(fd)
                     if (own.st_uid, own.st_gid) != (self.before.st_uid, self.before.st_gid):
-                        os.fchown(out.fileno(), self.before.st_uid, self.before.st_gid)
+                        os.fchown(fd, self.before.st_uid, self.before.st_gid)
                     mode = stat.S_IMODE(self.before.st_mode) & 0o777
                     if stat.S_IMODE(own.st_mode) != mode:
-                        os.fchmod(out.fileno(), mode)
-                os.fsync(out.fileno())
-                out.close()
-                if tmp.read_bytes() != data:
+                        os.fchmod(fd, mode)
+                os.fsync(fd)
+            with tmp.open("rb") as staged:
+                if staged.read(len(data) + 1) != data:
                     raise OSError("Staged file differs from expected data")
-                self.unchanged()
-                os.replace(tmp, self.path)
-            finally:
-                out.close()
-                tmp.unlink(missing_ok=True)
+            self.unchanged()
+            os.replace(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 class Watchlists:
@@ -121,4 +122,4 @@ class Watchlists:
     def publish(self, target: Target, data: bytes, digest: str):
         watchlist.validate(data, digest)
         self.directory.mkdir(exist_ok=True)
-        target.publish(data)
+        target.publish(data, mode=0o666)

@@ -68,3 +68,23 @@ def test_hardlink_protection(tmp_path):
     path.hardlink_to(source)
     with pytest.raises(ValueError, match="linked"):
         Watchlists(tmp_path).current(SERIAL, HASH)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX share permissions")
+def test_share_permissions(tmp_path, make_list):
+    store = Watchlists(tmp_path)
+    target, _ = store.current(SERIAL, HASH)
+    mask = os.umask(0o027)
+    try:
+        store.publish(target, make_list(), HASH)
+        assert target.path.stat().st_mode & 0o777 == 0o640
+        target.path.chmod(0o644)
+        target, _ = store.current(SERIAL, HASH)
+        store.publish(target, make_list(count=2), HASH)
+        assert target.path.stat().st_mode & 0o777 == 0o644
+        games = Games(tmp_path / "games", tmp_path)
+        games.add(SERIAL, HASH)
+        games.save()
+        assert games.target.path.stat().st_mode & 0o777 == 0o600
+    finally:
+        os.umask(mask)
