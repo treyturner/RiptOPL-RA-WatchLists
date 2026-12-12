@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+PROJECT = "ript-ra-watchlists"
 HOST = "127.0.0.1"
 UI_PORT = 28280
 UDP_PORT = 28194
@@ -32,7 +33,7 @@ def docker(*args: str) -> str:
 
 
 def verify_services() -> str:
-    compose = ("compose", "-p", "ript-ra-watchlists", "-f", str(ROOT / "compose.yml"))
+    compose = ("compose", "-p", PROJECT, "-f", str(ROOT / "compose.yml"))
     try:
         images = json.loads(docker(*compose, "config", "--format", "json"))["services"]
         ids = docker(*compose, "ps", "-q", "xerabora", "ui").split()

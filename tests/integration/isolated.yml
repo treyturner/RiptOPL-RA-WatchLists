@@ -1,0 +1,12 @@
+services:
+  backend:
+    image: python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+    network_mode: service:xerabora
+    command: ["sh", "-c", "until test -f /tmp/backend.py; do sleep 0.1; done; exec python -u /tmp/backend.py"]
+  xerabora:
+    extra_hosts:
+      retroachievements.org: "127.0.0.1"
+    environment:
+      https_proxy: http://127.0.0.1:1
+      http_proxy: http://127.0.0.1:1
+      no_proxy: retroachievements.org
