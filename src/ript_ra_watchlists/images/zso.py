@@ -41,6 +41,10 @@ class Zso(BlockImage):
     def block(self, index):
         start, plain = self.entry(index)
         end = self.entry(index + 1)[0] if index + 1 < self.entries else self.raw.size
+        # ziso.py aligns each starting offset but shifts the final length
+        # without padding. Recover only the discarded low bits at EOF.
+        if index + 2 == self.entries and 0 < self.raw.size - end < 1 << self.shift:
+            end = self.raw.size
         size = min(self.block_size, self.size - index * self.block_size)
         if (
             not self.end <= start < end <= self.raw.size

@@ -101,3 +101,24 @@ def test_corrupt_iso_and_xa(tmp_path, write_iso):
         identify(image)
     with pytest.raises(Unsupported):
         normalize(b"\0\0\x20\0" * 2 + bytes(2328), b"MODE2")
+
+
+def test_shifted_ziso_final_index(tmp_path):
+    import lz4.block
+
+    shift = 4
+    count = 17
+    data = bytes(2048)
+    chunk = lz4.block.compress(data, store_size=False)
+    assert len(chunk) % 16
+    header = struct.pack("<4sIQIBBH", b"ZISO", 24, len(data) * count, 2048, 1, shift, 0)
+    output = bytearray(header + bytes(4 * (count + 1)))
+    for index in range(count):
+        output.extend(b"X" * (-len(output) % 16))
+        struct.pack_into("<I", output, 24 + 4 * index, len(output) >> shift)
+        output.extend(chunk)
+    struct.pack_into("<I", output, 24 + 4 * count, len(output) >> shift)
+    path = tmp_path / "aligned.zso"
+    path.write_bytes(output)
+    with open_image(path) as image:
+        assert image.read_at(image.size - 4096, 4096) == data * 2
