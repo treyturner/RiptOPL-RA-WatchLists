@@ -6,7 +6,7 @@ from ript_ra_watchlists import companion as c
 @pytest.fixture
 def state(monkeypatch):
     state = {
-        "version": "2.5.0",
+        "version": c.VERSION,
         "login": {"ok": True},
         "console": {"connected": False},
         "hardcore": {"active": False},
@@ -30,6 +30,13 @@ def test_refuse_before_post(state, monkeypatch, key, field, value):
     state[key][field] = value
     monkeypatch.setattr(c, "request", lambda path: state)
     with pytest.raises(c.CompanionError):
+        c.preflight()
+
+
+def test_reject_previous_batch_version_before_changing_mode(monkeypatch, state):
+    state["version"] = "2.5.0"
+    monkeypatch.setattr(c, "request", lambda path: state)
+    with pytest.raises(c.Incompatible, match="Expected xeRAbora"):
         c.preflight()
 
 

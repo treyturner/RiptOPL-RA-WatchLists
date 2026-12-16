@@ -11,7 +11,7 @@ PROJECT = "ript-ra-watchlists"
 HOST = "127.0.0.1"
 UI_PORT = 28280
 UDP_PORT = 28194
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 UI = f"http://{HOST}:{UI_PORT}/"
 
 
@@ -73,7 +73,7 @@ def verify_services() -> str:
 
 def request(path: str, body: str | None = None) -> dict:
     # Do not follow redirects or send local settings requests through an HTTP proxy.
-    # v2.5 can suspend HTTP for 10 seconds after a dropped UDP transfer.
+    # xeRAbora can suspend HTTP for 10 seconds after a dropped UDP transfer.
     conn = http.client.HTTPConnection(HOST, UI_PORT, timeout=12)
     try:
         conn.request(

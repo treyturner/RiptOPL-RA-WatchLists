@@ -1,7 +1,7 @@
 name: ript-ra-watchlists
 services:
   xerabora:
-    image: ghcr.io/treyturner/xerabora:v2.5.0@sha256:c27adaa8d493ae40068dfe3a97a0b7efc9698c4f72b0556039e6d59d5214bc66
+    image: ghcr.io/treyturner/xerabora:v2.6.0@sha256:15b9c0d2c0af4a1487ef3999337e4bd284cda263e6361a038642ec9985e733ff
     environment:
       XERABORA_BIND: "127.0.0.1"
       XERABORA_UI_PORT: "18280"
