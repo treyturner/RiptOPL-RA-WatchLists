@@ -2,30 +2,19 @@
 
 import stat
 import time
-from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from collections import defaultdict
 from pathlib import Path
 
 from . import companion, watchlist, xerabora
-from .identity import Identity, NamingConflict, check_prefix, identify
+from .identity import NamingConflict, UnsupportedStartup, check_prefix, identify
 from .images import open_image
 from .images.chd import MissingLibrary
 from .images.iso import Unsupported
 from .mappings import Games
-from .storage import Watchlists, check_dir
+from .reporting import Candidate, Report
+from .storage import Target, Watchlists, check_dir
 
 BENIGN = {"unknown image", "unsupported revision", "no set"}
-
-
-@dataclass
-class Report:
-    counts: Counter = field(default_factory=Counter)
-    code: int = 0
-
-    def record(self, category, detail, error=0):
-        self.counts[category] += 1
-        self.code = max(self.code, error)
-        print(f"[{category}] {detail}", flush=True)
 
 
 def discover(root: Path):
@@ -38,16 +27,17 @@ def discover(root: Path):
     )
 
 
-def inventory(paths, report, verbose):
+def inventory(report, verbose):
     seen = {}
     groups = defaultdict(list)
-    blocked = set()
-    for i, path in enumerate(paths, 1):
-        print(f"[{i}/{len(paths)}] {path}", flush=True)
+    blocked = {}
+    for i, row in enumerate(report.rows, 1):
+        path = row.path
+        print(f"[{i}/{len(report.rows)}] {path}", flush=True)
         try:
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode):
-                report.record("ignored non-file", path)
+                report.finish(row, "ignored non-file")
                 continue
             key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
             if info.st_nlink > 1 and info.st_ino and key in seen:
@@ -57,44 +47,68 @@ def inventory(paths, report, verbose):
                     game = identify(image)
                 if info.st_nlink > 1 and info.st_ino:
                     seen[key] = game
+            row.game = game
             if verbose:
                 print(f"  {game.serial} {game.digest}")
             try:
                 check_prefix(path.name, game.serial)
             except NamingConflict:
-                blocked.update([path.name[:11].upper(), game.serial.upper()])
+                blocked[path.name[:11].upper()] = blocked[game.serial.upper()] = path
                 raise
-            groups[game.serial.upper()].append((game, path))
+            groups[game.serial.upper()].append(row)
         except NamingConflict as exc:
-            report.record("conflict", f"{path}: {exc}", 1)
+            report.finish(row, "conflict", exc, 1)
         except Unsupported as exc:
-            report.record("unsupported image", f"{path}: {exc}")
+            if isinstance(exc, UnsupportedStartup):
+                row.game = exc.game
+            report.finish(row, "unsupported image", exc)
         except MissingLibrary as exc:
-            report.record("dependency failure", f"{path}: {exc}", 4)
+            report.finish(row, "dependency failure", exc, 4)
         except (OSError, ValueError) as exc:
-            report.record("image error", f"{path}: {exc}", 1)
+            report.finish(row, "image error", exc, 1)
 
-    unique = []
     for key, items in groups.items():
-        game, first = items[0]
-        if key in blocked or any(other != game for other, _ in items):
-            for other, path in items:
-                report.record("conflict", f"{path}: {other.serial} {other.digest}", 1)
-            continue
-        for _, path in items[1:]:
-            report.record("duplicate", f"{path} matches {first}")
-        unique.append(game)
-    return unique
+        first = items[0]
+        if key in blocked:
+            for row in items:
+                report.finish(
+                    row, "conflict", f"{key} blocked by filename mismatch on {blocked[key]}", 1
+                )
+        elif any(row.game != first.game for row in items):
+            message = (
+                f"Multiple identities share RA/{first.game.serial}.wl. "
+                "Keep only one identity in this root's CD/ and DVD/ or use separate roots."
+            )
+            for row in items:
+                report.finish(row, "conflict", f"{row.game.digest}. {message}", 1)
+        else:
+            yield items
 
 
 class Batch:
     def __init__(
-        self, root: Path, *, refresh=False, dry_run=False, export_games=None, verbose=False
+        self,
+        root: Path,
+        *,
+        refresh=False,
+        dry_run=False,
+        export_games=None,
+        csv_path=None,
+        verbose=False,
     ):
-        self.paths = discover(root)
+        self.report = Report([Candidate(path) for path in discover(root)])
         self.store = Watchlists(root / "RA")
         self.games = Games(export_games, root) if export_games else None
-        self.report = Report()
+        self.csv = None
+        if csv_path is not None:
+            check_dir(csv_path.parent)
+            if (
+                csv_path.suffix.lower() != ".csv"
+                or csv_path.resolve().is_relative_to(self.store.directory.resolve())
+                or (export_games and csv_path.resolve() == export_games.resolve())
+            ):
+                raise ValueError("Use a separate .csv file outside RA/ for --csv")
+            self.csv = Target.inspect(csv_path)
         self.refresh = refresh
         self.dry_run = dry_run
         self.verbose = verbose
@@ -102,9 +116,10 @@ class Batch:
         self.stopped = False
         self.failures = 0
 
-    def retrieve(self, game: Identity):
+    def retrieve(self, row: Candidate):
+        game = row.game
         if self.stopped:
-            self.report.record("deferred", game.serial, 1)
+            self.report.finish(row, "deferred", "Companion requests stopped", 1)
             return None
         try:
             if not self.connected:
@@ -117,62 +132,67 @@ class Batch:
             self.failures = 0
             return data, result
         except companion.CompanionError as exc:
-            self.report.record(
-                "companion failure", exc, 4 if isinstance(exc, companion.Incompatible) else 3
+            self.report.finish(
+                row, "companion failure", exc, 4 if isinstance(exc, companion.Incompatible) else 3
             )
             self.stopped = True
         except xerabora.Rejected as exc:
-            self.report.record(
-                exc.category, f"{game.serial}: {exc}", int(exc.category not in BENIGN)
-            )
+            self.report.finish(row, exc.category, exc, int(exc.category not in BENIGN))
             self.failures = self.failures + 1 if exc.category == "upstream failure" else 0
         except OSError as exc:
-            self.report.record("network failure", f"{game.serial}: {exc}", 1)
+            self.report.finish(row, "network failure", exc, 1)
             self.failures += 1
         except (xerabora.ProtocolError, ValueError) as exc:
-            self.report.record("protocol failure", f"{game.serial}: {exc}", 1)
+            self.report.finish(row, "protocol failure", exc, 1)
         if self.failures >= 3:
             self.stopped = True
             self.report.record("companion failure", "Three consecutive service failures", 3)
         return None
 
-    def process(self, game: Identity):
+    def process(self, row: Candidate):
+        game = row.game
         serial = game.serial
         target, current = self.store.current(serial, game.digest)
+        if current and current.digest:
+            row.watch = current
         if current and not self.refresh:
             if not current.digest:
-                self.report.record(
-                    "unverified legacy", f"{target.path} has no hash. Review before --refresh", 1
+                self.report.finish(
+                    row,
+                    "unverified legacy",
+                    f"{target.path} has no hash. Review before --refresh",
+                    1,
                 )
                 return
-            self.report.record("existing", target.path)
+            self.report.finish(row, "existing", target.path)
         elif self.dry_run:
-            self.report.record("would refresh" if target.before else "would request", target.path)
-        elif downloaded := self.retrieve(game):
+            self.report.finish(
+                row, "would refresh" if target.before else "would request", target.path
+            )
+        elif downloaded := self.retrieve(row):
             data, result = downloaded
             self.store.publish(target, data, game.digest)
-            current = result
-            self.report.record("refreshed" if target.before else "generated", target.path)
-        if current and current.digest:
-            if current.nodes or current.direct_bytes > watchlist.NULD_LIMIT:
-                self.report.record(
-                    "NULD warning",
-                    f"{serial}: {current.direct_bytes} direct bytes, {current.nodes} pointer nodes",
-                )
-            if self.games:
-                try:
-                    self.games.add(serial, game.digest)
-                except ValueError as exc:
-                    self.report.record("mapping conflict", exc, 1)
+            row.watch = result
+            self.report.finish(row, "refreshed" if target.before else "generated", target.path)
+        if row.watch and self.games:
+            try:
+                self.games.add(serial, game.digest)
+            except ValueError as exc:
+                self.report.record("mapping conflict", exc, 1)
 
     def run(self):
-        for game in inventory(self.paths, self.report, self.verbose):
+        for row, *duplicates in inventory(self.report, self.verbose):
             try:
-                self.process(game)
+                self.process(row)
             except NamingConflict as exc:
-                self.report.record("conflict", exc, 1)
+                self.report.finish(row, "conflict", exc, 1)
             except (OSError, ValueError) as exc:
-                self.report.record("storage failure", f"{game.serial}: {exc}", 1)
+                self.report.finish(row, "storage failure", exc, 1)
+            if row.watch:
+                self.report.assess(row)
+            for other in duplicates:
+                other.watch = row.watch
+                self.report.finish(other, "duplicate", f"Matches {row.path} ({row.result})")
         if self.games:
             count = len(self.games.additions)
             if self.dry_run:
@@ -183,6 +203,14 @@ class Batch:
                     print(f"Added {count} mappings to {self.games.target.path}")
                 except (OSError, ValueError) as exc:
                     self.report.record("mapping failure", exc, 1)
-        summary = ", ".join(f"{key}={n}" for key, n in self.report.counts.items())
-        print(f"Scanned {len(self.paths)} candidates. {summary}")
+        if self.csv:
+            if self.dry_run:
+                print(f"Dry run. Skipping CSV report {self.csv.path}")
+            else:
+                try:
+                    self.csv.publish(self.report.csv_bytes())
+                    print(f"Wrote CSV report to {self.csv.path}")
+                except (OSError, ValueError) as exc:
+                    self.report.record("report failure", exc, 1)
+        self.report.summary()
         return self.report.code

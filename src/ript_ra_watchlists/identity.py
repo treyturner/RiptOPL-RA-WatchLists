@@ -22,6 +22,12 @@ class Identity:
     digest: str
 
 
+class UnsupportedStartup(Unsupported):
+    def __init__(self, game: Identity):
+        self.game = game
+        super().__init__(f"RiptOPL startup not representable: {game.boot!r} ({game.digest})")
+
+
 def both(record, offset):
     (value,) = struct.unpack_from("<I", record, offset)
     if value != int.from_bytes(record[offset + 4 : offset + 8], "big"):
@@ -102,9 +108,10 @@ def identify(image: Iso) -> Identity:
     for offset in range(0, min(length, MAX_EXEC), 65536):
         digest.update(image.read_at(pos + offset, min(65536, length - offset)))
     name = boot.decode("ascii")
-    if not SERIAL.fullmatch(name) or length > MAX_EXEC:
-        raise Unsupported(f"RiptOPL startup not representable: {name!r} ({digest.hexdigest()})")
-    return Identity(name, name, digest.hexdigest())
+    game = Identity(name, name if SERIAL.fullmatch(name) else "", digest.hexdigest())
+    if not game.serial or length > MAX_EXEC:
+        raise UnsupportedStartup(game)
+    return game
 
 
 def check_prefix(filename: str, serial: str):

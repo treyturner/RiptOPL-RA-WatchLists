@@ -1,5 +1,6 @@
 """No real credentials or changes to the user's Compose project."""
 
+import csv
 import os
 import subprocess
 import time
@@ -88,10 +89,28 @@ def test_published_image(tmp_path, monkeypatch, write_iso):
         assert c.request("/login", "user=Tester&password=synthetic")["ok"]
         (tmp_path / "CD").mkdir()
         write_iso(tmp_path / "CD" / "test.iso")
-        assert main(["--root", str(tmp_path), "--export-games", str(tmp_path / "games")]) == 0
+        report = tmp_path / "results.csv"
+        assert (
+            main(
+                [
+                    "--root",
+                    str(tmp_path),
+                    "--export-games",
+                    str(tmp_path / "games"),
+                    "--csv",
+                    str(report),
+                ]
+            )
+            == 0
+        )
         serial, digest = (tmp_path / "games").read_text().split()
         data = (tmp_path / "RA" / (serial + ".wl")).read_bytes()
         assert watchlist.validate(data, digest).count == 240
+        with report.open(encoding="utf-8-sig", newline="") as stream:
+            [row] = csv.DictReader(stream)
+        assert row["serial"] == serial and row["ra_hash"] == digest
+        assert row["result"] == "generated" and row["nuld_status"] == "no warning"
+        assert row["direct_bytes"] == "240" and row["pointer_nodes"] == "0"
         assert c.ready()
         assert c.docker("logs", backend).splitlines() == ["ready", "login2", "achievementsets"]
     finally:
