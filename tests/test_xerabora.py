@@ -14,6 +14,13 @@ def padded(packet):
     return packet.ljust(max(128, (len(packet) + 63) // 64 * 64), b" ")
 
 
+def test_discovery_rejects_previous_batch_version(monkeypatch):
+    monkeypatch.setattr(companion, "preflight", lambda: None)
+    monkeypatch.setattr(x, "exchange", lambda *_: b"RAO1 OK xerabora/2.5.0")
+    with pytest.raises(companion.Incompatible, match="UDP discovery"):
+        x.discover()
+
+
 def test_transaction(monkeypatch, make_list):
     monkeypatch.setattr(companion, "preflight", lambda: None)
     monkeypatch.setattr(companion, "require_safe", lambda: None)
@@ -28,7 +35,7 @@ def test_transaction(monkeypatch, make_list):
 
         def serve():
             for responses in [
-                [b"RAO1 OK xerabora/2.5.0"],
+                [f"RAO1 OK xerabora/{companion.VERSION}".encode()],
                 [b"RAA1 WAIT"],
                 [f"RAA1 OK {len(data)} 2 7 0 0 A Title".encode()],
                 [first],
