@@ -31,6 +31,13 @@ def main(argv=None):
         help="request replacements for existing lists, including hashless lists",
     )
     parser.add_argument(
+        "--csv",
+        dest="csv_path",
+        type=Path,
+        metavar="FILE",
+        help="write one row per candidate to a .csv file (skipped with --dry-run)",
+    )
+    parser.add_argument(
         "--export-games",
         type=Path,
         metavar="FILE",

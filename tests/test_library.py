@@ -1,3 +1,6 @@
+import csv
+import hashlib
+import struct
 import subprocess
 
 import pytest
@@ -98,7 +101,11 @@ def test_preservation(root, write_iso, make_list, requests, monkeypatch):
     assert run(root) == 0
     original = wl.read_bytes()
     monkeypatch.setattr(x, "fetch", lambda *_: make_list())
-    assert run(root, "--refresh") == 1
+    report = root / "scan.csv"
+    assert run(root, "--refresh", "--csv", str(report)) == 1
+    [row] = read_report(report)
+    assert row["result"] == "protocol failure"
+    assert row["direct_bytes"] == "2" and row["nuld_status"] == "no warning"
     assert wl.read_bytes() == original
     wl.write_bytes(make_list())
     assert run(root, "--refresh") == 1
@@ -135,7 +142,11 @@ def test_stop_unsafe_service(root, write_iso, requests, monkeypatch):
         raise companion.CompanionError("unsafe")
 
     monkeypatch.setattr(x, "discover", refuse)
-    assert run(root) == 3 and not requests
+    report = root / "scan.csv"
+    assert run(root, "--csv", str(report)) == 3 and not requests
+    failed, deferred = read_report(report)
+    assert failed["result"] == "companion failure" and failed["reason"] == "unsafe"
+    assert deferred["result"] == "deferred" and deferred["ra_hash"]
 
 
 def test_invalid_args(tmp_path):
@@ -143,3 +154,114 @@ def test_invalid_args(tmp_path):
         with pytest.raises(SystemExit) as exc:
             run(tmp_path, *args)
         assert exc.value.code == 2
+
+
+def read_report(path):
+    with path.open(encoding="utf-8-sig", newline="") as report:
+        return list(csv.DictReader(report))
+
+
+def test_csv_each_candidate(root, write_iso, requests, monkeypatch):
+    report = root / "scan.csv"
+    (root / "CD" / "bad.iso").touch()
+    write_iso(root / "CD" / "=名前, game.IsO", serial="BOOT.ELF")
+    categories = ["no set", "unknown image", "unsupported revision"]
+    for i in range(3):
+        write_iso(root / "DVD" / f"{i}.iso", serial=f"SLUS_200.0{i}")
+
+    def reject(digest, serial):
+        raise x.Rejected(categories[int(serial[-1])], "server reply, with comma")
+
+    monkeypatch.setattr(x, "fetch", reject)
+    assert run(root, "--csv", str(report)) == 1
+    unsupported, broken, *rejected = read_report(report)
+    assert unsupported["filename"] == "'=名前, game.IsO"
+    assert unsupported["format"] == "iso" and unsupported["folder"] == "CD"
+    assert unsupported["result"] == "unsupported image" and not unsupported["serial"]
+    assert unsupported["ra_hash"] == hashlib.md5(b"BOOT.ELF\x7fELFexample").hexdigest()
+    assert broken["result"] == "image error" and not broken["ra_hash"]
+    assert [r["result"] for r in rejected] == categories
+    for i, row in enumerate(rejected):
+        assert row["folder"] == "DVD" and row["serial"] == f"SLUS_200.0{i}"
+        assert row["ra_hash"] == hashlib.md5(row["serial"].encode() + b"\x7fELFexample").hexdigest()
+        assert row["reason"] == "server reply, with comma"
+        assert not row["nuld_status"] and not row["direct_bytes"] and not row["pointer_nodes"]
+
+
+def test_csv_nuld_limits(root, write_iso, requests, monkeypatch, make_list, capsys):
+    report = root / "scan.csv"
+    for i in range(4):
+        write_iso(root / "CD" / f"{i}.iso", serial=f"SLUS_200.0{i}")
+    write_iso(root / "DVD" / "copy.iso", serial="SLUS_200.01")
+
+    def fetch(digest, serial):
+        i = int(serial[-1])
+        tail = b"RAN2" + struct.pack("<IIII", 1, 0x2000, 0, 1) if i % 2 else b""
+        return make_list(digest, 608 + i // 2, tail)
+
+    monkeypatch.setattr(x, "fetch", fetch)
+    for extra, result in [((), "generated"), ((), "existing"), (("--refresh",), "refreshed")]:
+        assert run(root, "--csv", str(report), *extra) == 0
+        output = capsys.readouterr().out
+        assert output.count("[NULD partial]") == 1
+        assert output.count("[NULD unavailable]") == 2
+        assert "no warning=1, partial=1, unavailable=2" in output
+        rows = read_report(report)
+        assert [r["result"] for r in rows] == [result] * 4 + ["duplicate"]
+        assert [r["nuld_status"] for r in rows] == [
+            "no warning",
+            "partial",
+            "unavailable",
+            "unavailable",
+            "partial",
+        ]
+        assert [r["direct_bytes"] for r in rows] == ["1216", "1216", "1218", "1218", "1216"]
+        assert [r["pointer_nodes"] for r in rows] == ["0", "1", "0", "1", "1"]
+
+
+def test_conflict_choices(root, write_iso, requests, capsys):
+    report = root / "scan.csv"
+    write_iso(root / "CD" / "first.iso")
+    write_iso(root / "DVD" / "second.iso", exe=b"revision")
+    assert run(root, "--csv", str(report), "--refresh") == 1
+    out = capsys.readouterr().out
+    a, b = read_report(report)
+    assert a["result"] == b["result"] == "conflict"
+    assert a["ra_hash"] != b["ra_hash"]
+    for row in (a, b):
+        assert row["ra_hash"] in out and row["filename"] in out
+        assert "share RA/SLUS_200.64.wl" in row["reason"] and "separate roots" in out
+    assert not requests and not (root / "RA").exists()
+
+
+def test_csv_safety(root, write_iso, requests):
+    path = write_iso(root / "CD" / "disc.iso")
+    original = path.read_bytes()
+    report = root / "report.csv"
+    (root / "RA").mkdir()
+    for dest, extra in [
+        (path, []),
+        (root / "RA" / "report.csv", []),
+        (report, ["--export-games", str(report)]),
+    ]:
+        with pytest.raises(SystemExit) as exc:
+            run(root, "--csv", str(dest), *extra)
+        assert exc.value.code == 2
+    assert run(root, "--csv", str(report), "--dry-run") == 0
+    assert not report.exists() and not requests and path.read_bytes() == original
+
+
+def test_csv_changed_while_scanning(root, write_iso, requests, monkeypatch, capsys):
+    report = root / "report.csv"
+    write_iso(root / "CD" / "disc.iso")
+    fetch = x.fetch
+
+    def concurrent_write(digest, serial):
+        report.write_bytes(b"other report")
+        return fetch(digest, serial)
+
+    monkeypatch.setattr(x, "fetch", concurrent_write)
+    assert run(root, "--csv", str(report)) == 1
+    assert report.read_bytes() == b"other report"
+    assert "report failure=1" in capsys.readouterr().out
+    assert (root / "RA" / "SLUS_200.64.wl").is_file()
