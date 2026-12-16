@@ -32,11 +32,23 @@ def run(root, *args):
     return main(["--root", str(root), *args])
 
 
+def test_export_help(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    output = capsys.readouterr()
+    help_text = " ".join(output.out.split())
+    assert "--export-games FILE" in help_text
+    assert "temporary softcore-only workaround for older RiptOPL/NULD kits" in help_text
+    assert not output.err
+
+
 def test_dry_run_executable(root, write_iso):
     write_iso(root / "CD" / "game file.iso")
     command = ["ript-ra-watchlists", "--root", root, "--dry-run", "--export-games", root / "games"]
     result = subprocess.run(command, capture_output=True, text=True, check=True)
     assert "would request=1" in result.stdout
+    assert "temporary, softcore-only NULD workaround" in result.stderr
     assert not (root / "RA").exists() and not (root / "games").exists()
 
 
@@ -48,12 +60,18 @@ def test_discovery_and_refresh(root, write_iso, requests, capsys):
     (root / "DVD" / "sub" / "bad.iso").touch()
     (root / "ignored.chd").touch()
     assert run(root) == 0
-    assert "duplicate=1" in capsys.readouterr().out
+    output = capsys.readouterr()
+    assert "duplicate=1" in output.out
+    assert not output.err
     [(digest, serial)] = requests
     wl = root / "RA" / (serial + ".wl")
     assert watchlist.validate(wl.read_bytes(), digest).count == 1
     games = root / "games"
     assert run(root, "--export-games", str(games)) == 0
+    output = capsys.readouterr()
+    assert output.err.count("temporary, softcore-only NULD workaround") == 1
+    assert "xeRAbora 2.6.0 deprecated the games file" in output.err
+    assert "--export-games" not in output.out
     assert games.read_bytes() == f"{serial} {digest}\n".encode()
     assert len(requests) == 1
     assert run(root, "--refresh") == 0

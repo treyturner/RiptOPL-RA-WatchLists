@@ -34,7 +34,10 @@ def main(argv=None):
         "--export-games",
         type=Path,
         metavar="FILE",
-        help="merge verified mappings into a stopped gameplay companion's games file or staging copy",
+        help=(
+            "merge verified mappings into a stopped gameplay companion's games file or "
+            "staging copy (temporary softcore-only workaround for older RiptOPL/NULD kits)"
+        ),
     )
     parser.add_argument(
         "--verbose", action="store_true", help="show serial and RA hash for each recognized image"
@@ -44,6 +47,12 @@ def main(argv=None):
     if len(args.root) != 1:
         parser.error("supply exactly one --root")
     args.root = args.root[0]
+    if args.export_games is not None:
+        print(
+            "--export-games is a temporary, softcore-only NULD workaround. "
+            "xeRAbora 2.6.0 deprecated the games file. Check gameplay compatibility before upgrading.",
+            file=sys.stderr,
+        )
     try:
         try:
             batch = Batch(**vars(args))
