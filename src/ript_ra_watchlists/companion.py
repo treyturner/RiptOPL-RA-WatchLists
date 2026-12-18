@@ -3,6 +3,7 @@
 import http.client
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def verify_services() -> str:
         raise CompanionError("Cannot verify dedicated Compose services") from exc
 
 
-def request(path: str, body: str | None = None) -> dict:
+def _request(path: str, body: str | None) -> dict:
     # Do not follow redirects or send local settings requests through an HTTP proxy.
     # xeRAbora can suspend HTTP for 10 seconds after a dropped UDP transfer.
     conn = http.client.HTTPConnection(HOST, UI_PORT, timeout=12)
@@ -89,10 +90,25 @@ def request(path: str, body: str | None = None) -> dict:
         if not isinstance(data, dict):
             raise ValueError
         return data
-    except (ValueError, OSError, http.client.HTTPException) as exc:
-        raise CompanionError(f"Cannot read xeRAbora {path} at {UI}") from exc
     finally:
         conn.close()
+
+
+def request(path: str, body: str | None = None) -> dict:
+    try:
+        try:
+            return _request(path, body)
+        except (OSError, http.client.IncompleteRead) as exc:
+            # Retry only the read-only safety check, never a settings change.
+            if path != "/state" or body is not None:
+                raise
+            print(f"xeRAbora /state failed ({exc}). Retrying once.", file=sys.stderr)
+            time.sleep(1)
+            return _request(path, body)
+    except (ValueError, OSError, http.client.HTTPException) as exc:
+        raise CompanionError(
+            f"Cannot read xeRAbora {path} at {UI} ({type(exc).__name__}: {exc})"
+        ) from exc
 
 
 def ready() -> bool:

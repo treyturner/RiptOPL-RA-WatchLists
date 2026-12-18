@@ -22,11 +22,13 @@ Compose pins xeRAbora v2.6.0 by digest. UDP requests to loopback port 28194 use 
 
 Identification changes the companion’s current game. The CLI checks the dedicated services, login, version and safety state, enables Test Mode and rechecks before identification. It sends only discovery, identification and download requests. Run one batch at a time and leave the settings unchanged until completion. The gameplay companion can remain online with its own ports and storage.
 
-Requests are sequential. Pending responses and transient failures have bounded retries. Three consecutive network or upstream failures stop further requests. A timeout or authentication error never establishes that an image lacks achievements. Restart the batch stack before `--refresh` if the companion has cached a stale response.
+Requests are sequential. Pending responses and transient failures have bounded retries. A transport failure reading `/state` gets one retry before identification. If safety cannot be verified or three consecutive network or upstream failures occur, the CLI stops requesting lists. The summary and deferred rows include the stop reason. Check the companion and rerun without `--refresh` to skip verified lists. A timeout or authentication error never establishes that an image lacks achievements.
 
 ## Reports and exit codes
 
-`--csv FILE` writes UTF-8 with a byte order mark in scan order, including partial runs. Use an existing parent directory and a destination separate from mapping exports. The report can contain local paths. Treat it as private. Formula-like filenames and reasons receive a leading apostrophe for spreadsheet safety.
+The default report uses the local scan start time in the working directory. If the name already exists, a suffix such as `_1` preserves the previous report. Use `--csv FILE` to override the path or `--no-csv` to opt out. Dry runs never write reports.
+
+Reports use UTF-8 with a byte order mark in scan order, including partial runs. Use an existing parent directory and a destination separate from mapping exports. The report can contain local paths. Treat it as private. Formula-like filenames and reasons receive a leading apostrophe for spreadsheet safety.
 
 | Columns | Meaning |
 | --- | --- |

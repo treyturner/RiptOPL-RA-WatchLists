@@ -59,13 +59,15 @@ def main(argv=None):
         action="store_true",
         help="request replacements for existing lists, including hashless lists",
     )
-    parser.add_argument(
+    reports = parser.add_mutually_exclusive_group()
+    reports.add_argument(
         "--csv",
         dest="csv_path",
         type=Path,
         metavar="FILE",
-        help="write one row per candidate to a .csv file (skipped with --dry-run)",
+        help="override the default YYYY-MM-DD_HH-mm-ss.csv in the current directory",
     )
+    reports.add_argument("--no-csv", action="store_true", help="skip the CSV report")
     parser.add_argument(
         "--export-games",
         type=Path,
