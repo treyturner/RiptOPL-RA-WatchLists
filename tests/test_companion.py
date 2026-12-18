@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from ript_ra_watchlists import companion as c
@@ -93,3 +95,29 @@ def test_refuse_shared_gameplay_volume(monkeypatch):
     monkeypatch.setattr(c, "docker", docker)
     with pytest.raises(c.CompanionError, match="private Compose"):
         c.verify_services()
+
+
+@pytest.mark.parametrize("test_mode", [True, False])
+def test_state_retry_checks_safety_again(state, monkeypatch, test_mode, capsys):
+    state["diag"]["test"] = test_mode
+    request = Mock(side_effect=[TimeoutError("timed out"), state])
+    monkeypatch.setattr(c, "_request", request)
+    if test_mode:
+        c.require_safe()
+    else:
+        with pytest.raises(c.CompanionError, match="Test Mode lost"):
+            c.require_safe()
+    assert request.call_count == 2
+    assert "Retrying once" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "attempts"),
+    [("/state", None, 2), ("/diag", "on=1", 1)],
+)
+def test_request_failure_is_bounded(state, monkeypatch, path, body, attempts):
+    request = Mock(side_effect=TimeoutError("timed out"))
+    monkeypatch.setattr(c, "_request", request)
+    with pytest.raises(c.CompanionError, match="TimeoutError: timed out"):
+        c.request(path, body)
+    assert request.call_count == attempts

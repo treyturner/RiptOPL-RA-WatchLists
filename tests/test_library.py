@@ -2,16 +2,22 @@ import csv
 import hashlib
 import struct
 import subprocess
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-from ript_ra_watchlists import companion, watchlist
+from ript_ra_watchlists import companion, library, watchlist
 from ript_ra_watchlists import xerabora as x
 from ript_ra_watchlists.cli import main
 
 
 @pytest.fixture
-def root(tmp_path):
+def root(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
     for name in ("CD", "DVD"):
         (tmp_path / name).mkdir()
     return tmp_path
@@ -42,6 +48,7 @@ def test_export_help(capsys):
     output = capsys.readouterr()
     help_text = " ".join(output.out.split())
     assert "--export-games FILE" in help_text
+    assert "--no-csv" in help_text and "YYYY-MM-DD_HH-mm-ss.csv" in help_text
     assert "temporary softcore-only workaround for older RiptOPL/NULD kits" in help_text
     assert not output.err
 
@@ -134,7 +141,7 @@ def test_partial(root, write_iso, requests, monkeypatch, capsys):
         assert f"{category}=1" in out
 
 
-def test_stop_unsafe_service(root, write_iso, requests, monkeypatch):
+def test_stop_unsafe_service(root, write_iso, requests, monkeypatch, capsys):
     for i in range(2):
         write_iso(root / "DVD" / f"{i}.iso", serial=f"SLUS_200.0{i}")
 
@@ -142,11 +149,13 @@ def test_stop_unsafe_service(root, write_iso, requests, monkeypatch):
         raise companion.CompanionError("unsafe")
 
     monkeypatch.setattr(x, "discover", refuse)
-    report = root / "scan.csv"
-    assert run(root, "--csv", str(report)) == 3 and not requests
+    assert run(root) == 3 and not requests
+    [report] = Path.cwd().glob("*.csv")
     failed, deferred = read_report(report)
     assert failed["result"] == "companion failure" and failed["reason"] == "unsafe"
     assert deferred["result"] == "deferred" and deferred["ra_hash"]
+    assert deferred["reason"] == "Stopped at SLUS_200.00: unsafe"
+    assert capsys.readouterr().out.strip().endswith(deferred["reason"])
 
 
 def test_invalid_args(tmp_path):
@@ -159,6 +168,33 @@ def test_invalid_args(tmp_path):
 def read_report(path):
     with path.open(encoding="utf-8-sig", newline="") as report:
         return list(csv.DictReader(report))
+
+
+def test_default_csv(root, write_iso, requests, monkeypatch):
+    write_iso(root / "CD" / "game.iso")
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 18, 20, 32, 36)
+    monkeypatch.setattr(library, "datetime", clock)
+    assert run(root) == 0
+    report = Path("2026-12-18_20-32-36.csv")
+    assert read_report(report)[0]["result"] == "generated"
+    assert run(root) == 0
+    assert read_report(report)[0]["result"] == "generated"
+    assert read_report(Path("2026-12-18_20-32-36_1.csv"))[0]["result"] == "existing"
+    assert len(requests) == 1
+
+
+def test_csv_options(root, write_iso, requests):
+    write_iso(root / "CD" / "game.iso")
+    assert run(root, "--dry-run") == 0
+    assert not requests
+    assert run(root, "--no-csv") == 0 and len(requests) == 1
+    assert not list(root.rglob("*.csv"))
+    with pytest.raises(SystemExit) as exc:
+        run(root, "--no-csv", "--csv", "custom.csv")
+    assert exc.value.code == 2
+    assert run(root, "--csv", "custom.csv") == 0
+    assert list(Path.cwd().glob("*.csv")) == [Path.cwd() / "custom.csv"]
 
 
 def test_csv_each_candidate(root, write_iso, requests, monkeypatch):
