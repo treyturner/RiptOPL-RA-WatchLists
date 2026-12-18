@@ -30,20 +30,23 @@ Point `--root` at the folder containing `CD/`, `DVD/` or both. Only ISO, ZSO and
 
 ```sh
 uv run --locked ript-ra-watchlists --root /mnt/opl --dry-run --verbose
-uv run --locked ript-ra-watchlists --root /mnt/opl --csv results.csv
+uv run --locked ript-ra-watchlists --root /mnt/opl
 ```
 
 **Windows PowerShell**
 
 ```powershell
-uv run --locked ript-ra-watchlists --root 'E:\' --csv results.csv
+uv run --locked ript-ra-watchlists --root 'E:\'
 ```
+
+Each scan saves `YYYY-MM-DD_HH-mm-ss.csv` in the current directory using local start time. It includes one row per candidate with available hashes, results, reasons and NULD limits.
 
 | Option | Effect |
 | --- | --- |
 | `--dry-run` | Preview locally without network requests or writes, including CSV. |
 | `--verbose` | Print each recognized startup and RA hash. |
-| `--csv FILE` | Save one row per candidate, including available hashes, results, reasons and NULD limits. Choose a .csv file outside `RA/`. An existing report is replaced. |
+| `--csv FILE` | Choose a .csv path outside `RA/` instead. An existing report at that path is replaced. |
+| `--no-csv` | Skip the report. |
 | `--refresh` | Request replacements for valid lists and hashless legacy lists. Conflicts stay blocked. |
 | `--export-games FILE` | Merge verified mappings into a stopped gameplay companion’s file or staging copy. [Temporary softcore fallback for older NULD kits](docs/IMPLEMENTATION.md#legacy-mapping-export). |
 

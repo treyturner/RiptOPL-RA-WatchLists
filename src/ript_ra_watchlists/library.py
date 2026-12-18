@@ -3,6 +3,7 @@
 import stat
 import time
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 from . import companion, watchlist, xerabora
@@ -85,6 +86,16 @@ def inventory(report, verbose):
             yield items
 
 
+def default_csv_path() -> Path:
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    path = Path(f"{stamp}.csv")
+    suffix = 0
+    while path.exists(follow_symlinks=False):
+        suffix += 1
+        path = Path(f"{stamp}_{suffix}.csv")
+    return path
+
+
 class Batch:
     def __init__(
         self,
@@ -94,12 +105,15 @@ class Batch:
         dry_run=False,
         export_games=None,
         csv_path=None,
+        no_csv=False,
         verbose=False,
     ):
         self.report = Report([Candidate(path) for path in discover(root)])
         self.store = Watchlists(root / "RA")
         self.games = Games(export_games, root) if export_games else None
         self.csv = None
+        if csv_path is None and not no_csv and not dry_run:
+            csv_path = default_csv_path()
         if csv_path is not None:
             check_dir(csv_path.parent)
             if (
@@ -113,13 +127,13 @@ class Batch:
         self.dry_run = dry_run
         self.verbose = verbose
         self.connected = False
-        self.stopped = False
+        self.stop_reason = None
         self.failures = 0
 
     def retrieve(self, row: Candidate):
         game = row.game
-        if self.stopped:
-            self.report.finish(row, "deferred", "Companion requests stopped", 1)
+        if self.stop_reason:
+            self.report.finish(row, "deferred", self.stop_reason, 1)
             return None
         try:
             if not self.connected:
@@ -135,7 +149,7 @@ class Batch:
             self.report.finish(
                 row, "companion failure", exc, 4 if isinstance(exc, companion.Incompatible) else 3
             )
-            self.stopped = True
+            self.stop_reason = f"Stopped at {game.serial}: {exc}"
         except xerabora.Rejected as exc:
             self.report.finish(row, exc.category, exc, int(exc.category not in BENIGN))
             self.failures = self.failures + 1 if exc.category == "upstream failure" else 0
@@ -145,8 +159,10 @@ class Batch:
         except (xerabora.ProtocolError, ValueError) as exc:
             self.report.finish(row, "protocol failure", exc, 1)
         if self.failures >= 3:
-            self.stopped = True
-            self.report.record("companion failure", "Three consecutive service failures", 3)
+            self.stop_reason = (
+                f"Three consecutive service failures ending at {game.serial}: {row.reason}"
+            )
+            self.report.record("companion failure", self.stop_reason, 3)
         return None
 
     def process(self, row: Candidate):
@@ -213,4 +229,6 @@ class Batch:
                 except (OSError, ValueError) as exc:
                     self.report.record("report failure", exc, 1)
         self.report.summary()
+        if self.stop_reason:
+            print(self.stop_reason)
         return self.report.code
