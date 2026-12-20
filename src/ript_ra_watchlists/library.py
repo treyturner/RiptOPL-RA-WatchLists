@@ -6,7 +6,15 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import companion, watchlist, xerabora
-from .identity import NamingConflict, UnsupportedStartup, check_prefix, identify
+from .identity import (
+    NamingConflict,
+    UnsupportedStartup,
+    Volume,
+    boot_path,
+    check_prefix,
+    filename_startup,
+    identify,
+)
 from .images import open_image
 from .images.chd import MissingLibrary
 from .images.iso import Unsupported
@@ -27,7 +35,61 @@ def discover(root: Path):
     )
 
 
-def inventory(report, verbose):
+def select(paths, serials, substrings):
+    """Also retain unselected paths that could collide with a selected startup."""
+    if not serials and not substrings:
+        return paths, {}
+    names = {p for p in paths if all(term in p.name.casefold() for term in substrings)}
+    if not names:
+        return [], {}
+    if not serials and len(names) == len(paths):
+        return paths, {}
+
+    selected = []
+    peers = defaultdict(list)
+    print(f"Checking startup codes across {len(paths)} candidates for conflicts", flush=True)
+    for path in paths:
+        prefix = filename_startup(path.name).upper()
+        if path in names and (not serials or prefix in serials):
+            # Inventory verifies BOOT2 and reports errors for these paths.
+            selected.append(path)
+            continue
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+            with open_image(path) as image:
+                startup = boot_path(Volume(image)).decode("ascii").upper()
+        except MissingLibrary:
+            if path in names:
+                selected.append(path)
+                continue
+            startup = ""
+        except (OSError, ValueError):
+            startup = ""
+        if path in names and startup in serials:
+            selected.append(path)
+        else:
+            for key in {startup, prefix} - {""}:
+                peers[key].append(path)
+    return selected, peers
+
+
+def check_peers(game, paths):
+    for path in paths:
+        try:
+            with open_image(path) as image:
+                other = identify(image)
+            check_prefix(path.name, other.serial)
+        except (OSError, ValueError, MissingLibrary) as exc:
+            raise NamingConflict(f"Cannot verify competing image {path}: {exc}") from exc
+        if other != game:
+            raise NamingConflict(
+                f"{game.digest} and {path} ({other.digest}) share RA/{game.serial}.wl. "
+                "Keep one identity per root."
+            )
+
+
+def inventory(report, verbose, peers, serials):
     seen = {}
     groups = defaultdict(list)
     blocked = {}
@@ -55,6 +117,8 @@ def inventory(report, verbose):
             except NamingConflict:
                 blocked[path.name[:11].upper()] = blocked[game.serial.upper()] = path
                 raise
+            if serials and game.serial.upper() not in serials:
+                raise NamingConflict("startup changed during scan")
             groups[game.serial.upper()].append(row)
         except NamingConflict as exc:
             report.finish(row, "conflict", exc, 1)
@@ -82,6 +146,12 @@ def inventory(report, verbose):
             for row in items:
                 report.finish(row, "conflict", f"{row.game.digest}. {message}", 1)
         else:
+            try:
+                check_peers(first.game, peers.get(key, ()))
+            except NamingConflict as exc:
+                for row in items:
+                    report.finish(row, "conflict", exc, 1)
+                continue
             yield items
 
 
@@ -90,13 +160,18 @@ class Batch:
         self,
         root: Path,
         *,
+        serials=None,
+        substrings=None,
         refresh=False,
         dry_run=False,
         export_games=None,
         csv_path=None,
         verbose=False,
     ):
-        self.report = Report([Candidate(path) for path in discover(root)])
+        self.paths = discover(root)
+        self.serials = set(serials or ())
+        self.substrings = substrings or ()
+        self.report = Report([])
         self.store = Watchlists(root / "RA")
         self.games = Games(export_games, root) if export_games else None
         self.csv = None
@@ -181,7 +256,11 @@ class Batch:
                 self.report.record("mapping conflict", exc, 1)
 
     def run(self):
-        for row, *duplicates in inventory(self.report, self.verbose):
+        paths, peers = select(self.paths, self.serials, self.substrings)
+        if not paths and (self.serials or self.substrings):
+            print("No images matched the filters.")
+        self.report.rows = [Candidate(path) for path in paths]
+        for row, *duplicates in inventory(self.report, self.verbose, peers, self.serials):
             try:
                 self.process(row)
             except NamingConflict as exc:

@@ -3,7 +3,20 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
+from .identity import SERIAL
 from .library import Batch
+
+
+def serial(value: str) -> str:
+    if not SERIAL.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected a startup such as SLUS_200.79")
+    return value.upper()
+
+
+def substring(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("expected non-empty filename text")
+    return value.casefold()
 
 
 def main(argv=None):
@@ -19,6 +32,22 @@ def main(argv=None):
         action="append",
         metavar="DIR",
         help="one OPL library containing CD/ or DVD/",
+    )
+    parser.add_argument(
+        "--serial",
+        dest="serials",
+        action="append",
+        type=serial,
+        metavar="CODE",
+        help="match any listed BOOT2 serial, e.g. SLUS_200.79 (repeatable, case-insensitive)",
+    )
+    parser.add_argument(
+        "--substring",
+        dest="substrings",
+        action="append",
+        type=substring,
+        metavar="TEXT",
+        help="require every substring in the filename (repeatable, case-insensitive)",
     )
     parser.add_argument(
         "--dry-run",

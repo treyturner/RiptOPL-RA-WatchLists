@@ -265,3 +265,102 @@ def test_csv_changed_while_scanning(root, write_iso, requests, monkeypatch, caps
     assert report.read_bytes() == b"other report"
     assert "report failure=1" in capsys.readouterr().out
     assert (root / "RA" / "SLUS_200.64.wl").is_file()
+
+
+def test_repeated_filters_refresh_only_selected(root, write_iso, requests, monkeypatch):
+    from ript_ra_watchlists import library
+
+    write_iso(root / "CD" / "Dynasty Warriors (USA).iso", "SLUS_200.79")
+    write_iso(root / "DVD" / "SLUS_280.62.Dance Factory (USA).iso", "SLUS_280.62")
+    write_iso(root / "DVD" / "Other (USA).iso", "SLUS_200.01")
+    write_iso(root / "CD" / "Other (Japan).iso", "SLUS_200.02")
+    assert run(root) == 0
+    requests.clear()
+    original = library.identify
+    hashed = []
+
+    def track(image):
+        game = original(image)
+        hashed.append(game.serial)
+        return game
+
+    monkeypatch.setattr(library, "identify", track)
+    report = root / "scan.csv"
+    games = root / "games"
+    args = [
+        "--serial",
+        "slus_200.79",
+        "--serial",
+        "SLUS_280.62",
+        "--serial",
+        "SLUS_200.02",
+        "--serial",
+        "SLUS_280.62",
+        "--substring",
+        "(usa)",
+        "--substring",
+        ".ISO",
+        "--refresh",
+        "--csv",
+        str(report),
+        "--export-games",
+        str(games),
+    ]
+    assert run(root, *args) == 0
+    selected = ["SLUS_200.79", "SLUS_280.62"]
+    assert hashed == selected
+    assert [serial for _, serial in requests] == selected
+    assert [line.split()[0] for line in games.read_text().splitlines()] == selected
+    assert [(r["serial"], r["result"]) for r in read_report(report)] == [
+        (serial, "refreshed") for serial in selected
+    ]
+
+
+def test_substring_only_uses_filename_and_all_terms(root, write_iso, requests, capsys):
+    write_iso(root / "CD" / "Straße (USA).iso", "SLUS_200.01")
+    write_iso(root / "CD" / "Straße (Japan).iso", "SLUS_200.02")
+    write_iso(root / "DVD" / "Other (USA).iso", "SLUS_200.03")
+    (root / "DVD" / "unrelated.iso").touch()
+    assert run(root, "--substring", "STRASSE", "--substring", "usa", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "would request=1" in out and "Japan" not in out and "Other" not in out
+    assert not requests and not (root / "RA").exists()
+    assert run(root, "--substring", "DVD") == 0
+    assert "No images matched" in capsys.readouterr().out and not requests
+
+
+@pytest.mark.parametrize("name", ["unprefixed.iso", "SLUS_900.01.wrong.iso"])
+def test_filter_cannot_hide_conflict(root, write_iso, requests, name):
+    write_iso(root / "CD" / "selected.iso")
+    write_iso(root / "DVD" / name, exe=b"another revision")
+    report = root / "conflicts.csv"
+    assert run(root, "--substring", "selected", "--refresh", "--csv", str(report)) == 1
+    [row] = read_report(report)
+    assert row["result"] == "conflict" and name in row["reason"]
+    assert not requests and not (root / "RA").exists()
+
+
+def test_filter_ignores_unselected_duplicate(root, write_iso, requests, capsys):
+    write_iso(root / "CD" / "copy.iso")
+    write_iso(root / "DVD" / "selected.iso")
+    assert run(root, "--substring", "selected") == 0
+    assert len(requests) == 1
+    assert "Scanned 1 candidates. generated=1" in capsys.readouterr().out
+
+
+def test_serial_filter_requires_disc_identity(root, write_iso, requests, capsys):
+    write_iso(root / "CD" / "SLUS_999.99.wrong.iso")
+    write_iso(root / "DVD" / "other.iso", "SLUS_200.01")
+    for serial in ("SLUS_999.99", "SLUS_200.64"):
+        assert run(root, "--serial", serial) == 1
+        assert "differs from BOOT2" in capsys.readouterr().out
+    assert run(root, "--serial", "SLUS_200.00") == 0
+    assert "No images matched" in capsys.readouterr().out
+    assert not requests and not (root / "RA").exists()
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--serial", "SLUS_20"), ("--substring", "   ")])
+def test_invalid_filters(root, flag, value):
+    with pytest.raises(SystemExit) as exc:
+        run(root, flag, value)
+    assert exc.value.code == 2
