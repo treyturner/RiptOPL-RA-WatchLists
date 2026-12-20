@@ -71,12 +71,12 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked python tools/build_libchdr.py
       - run: uv run --locked pytest -q -m "not container and not authenticated"
-      - name: Preview all eight representations through the installed CLI
+      - name: Preview all nine representations through the installed CLI
         shell: bash
         run: |
           mkdir -p .build/library/DVD
           cp .build/fixtures/* .build/library/DVD/
           uv run --locked ript-ra-watchlists --root .build/library --dry-run | tee .build/preview
-          grep -F 'duplicate=7' .build/preview
+          grep -F 'duplicate=8' .build/preview
           grep -F 'would request=1' .build/preview
           test ! -e .build/library/RA

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ript_ra_watchlists.identity import NamingConflict, check_prefix, identify
+from ript_ra_watchlists.identity import NamingConflict, Volume, both, check_prefix, identify
 from ript_ra_watchlists.images import open_image
 from ript_ra_watchlists.images.chd import normalize
 from ript_ra_watchlists.images.iso import Unsupported
@@ -46,6 +46,38 @@ def test_upstream(name, tmp_path):
             assert image.read_at(pos, length) == iso[pos : pos + length]
         with pytest.raises(ValueError):
             image.read_at(len(iso), 1)
+
+
+def test_mixed_mode_volume():
+    path = FIXTURES / "mixed.chd"
+    if not path.exists():
+        pytest.skip("run tools/generate_fixtures.py")
+    with open_image(path) as image:
+        data_sectors = image.size // 2048
+        declared = both(image.sector(16), 80)
+        assert declared == data_sectors + 301  # Includes the 150-frame audio pregap once.
+        assert identify(image).digest == "01a517e4ad72c6c2654d1b839be7579d"
+        assert not image.valid_volume_size((declared + 1) * 2048)
+        assert not image.valid_volume_size((declared - 150) * 2048)
+        assert not image.valid_volume_size(image.disc_frames * 2048)  # CHD padding
+        with pytest.raises(ValueError, match="outside logical image"):
+            image.sector(data_sectors)
+
+        # Even a valid full-disc declaration cannot authorize an extent in audio.
+        root = bytearray(image.sector(16)[156:190])
+        root[2:10] = data_sectors.to_bytes(4, "little") + data_sectors.to_bytes(4, "big")
+        with pytest.raises(ValueError, match="invalid ISO file extent"):
+            Volume(image).extent(root, True)
+
+
+def test_oversized_single_track_volume(tmp_path, write_iso):
+    path = write_iso(tmp_path / "oversized.iso")
+    sectors = path.stat().st_size // 2048 + 1
+    with path.open("r+b") as stream:
+        stream.seek(16 * 2048 + 80)
+        stream.write(sectors.to_bytes(4, "little") + sectors.to_bytes(4, "big"))
+    with open_image(path) as image, pytest.raises(ValueError, match="invalid volume size"):
+        identify(image)
 
 
 def test_random_access_and_case(tmp_path, write_iso):

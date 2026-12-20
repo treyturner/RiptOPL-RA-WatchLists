@@ -139,36 +139,66 @@ class Chd(BlockImage):
     def __exit__(self, *args):
         self.lib.chd_close(self.handle)
 
-    def track(self):
+    def track_metadata(self, tag, index):
         buf = c.create_string_buffer(512)
         length = U32()
+        status = self.lib.chd_get_metadata(
+            self.handle,
+            int.from_bytes(tag, "big"),
+            index,
+            buf,
+            len(buf),
+            c.byref(length),
+            None,
+            None,
+        )
+        if status == 19:  # CHDERR_METADATA_NOT_FOUND
+            return None
+        self.check(status)
+        fields = dict(item.split(b":", 1) for item in buf.value.split())
+        if length.value > len(buf) or fields.get(b"TRACK") != str(index + 1).encode():
+            raise ValueError("malformed CD track metadata")
+        return fields
+
+    def track(self):
         for tag in (b"CHT2", b"CHTR"):
-            status = self.lib.chd_get_metadata(
-                self.handle,
-                int.from_bytes(tag, "big"),
-                0,
-                buf,
-                len(buf),
-                c.byref(length),
-                None,
-                None,
-            )
-            if status != 19:  # CHDERR_METADATA_NOT_FOUND
-                self.check(status)
+            fields = self.track_metadata(tag, 0)
+            if fields is not None:
                 break
         else:
             raise Unsupported("missing CD track metadata")
-        fields = dict(item.split(b":", 1) for item in buf.value.split())
-        if length.value > len(buf) or fields.get(b"TRACK") != b"1":
-            raise ValueError("malformed first CD track")
+        self.track_tag = tag
+        self.disc_frames = self.size // FRAME
         self.mode = fields.get(b"TYPE", b"")
         frames = int(fields.get(b"FRAMES", b"0"))
         stored = fields.get(b"PGTYPE", b"").startswith(b"V")
         self.skip = int(fields.get(b"PREGAP", b"0")) if stored else 0
-        if not 0 <= self.skip < frames <= self.size // FRAME:
+        if not 0 <= self.skip < frames <= self.disc_frames:
             raise ValueError("invalid track length")
         self.size = (frames - self.skip) * SECTOR
         self.block_size = SECTOR
+
+    def valid_volume_size(self, size: int) -> bool:
+        if size <= self.size:
+            return True
+        if self.unit != FRAME:
+            return False
+
+        # Some PS2 CDs declare the entire disc, including following audio tracks.
+        # FRAMES already includes stored pregaps. CHD pads each track to four
+        # frames, but that padding must never contribute to the ISO sector count.
+        sectors = self.size // SECTOR
+        padded = (sectors + self.skip + 3) & ~3
+        for index in range(1, 100):
+            fields = self.track_metadata(self.track_tag, index)
+            if fields is None:
+                return padded == self.disc_frames and size == sectors * SECTOR
+            frames = int(fields.get(b"FRAMES", b"0"))
+            if fields.get(b"TYPE") != b"AUDIO" or frames <= 0:
+                return False
+            sectors += frames
+            padded += (frames + 3) & ~3
+        return False
 
     def block(self, index):
         if self.unit == SECTOR:

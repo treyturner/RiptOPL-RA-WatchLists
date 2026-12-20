@@ -6,6 +6,8 @@
 
 The CLI inventories both folders before making requests. It reads ISO9660 sectors, individual LZ4 blocks in ZSO and individual hunks through the pinned libchdr build for CHD v5. Native DVDs and CD-encoded DVDs can contain the same logical disc. The CD reader normalizes cooked and raw Mode 1 and Mode 2 Form 1 data from track one. No intermediate disc is extracted.
 
+On mixed-mode CDs such as *Dynasty Warriors 2*, the ISO volume size can include the audio tracks. The reader accepts a larger size only when it matches the track lengths without CHD padding. Directory and file reads stay within the first data track.
+
 The [PS2 RA hash](https://github.com/RetroAchievements/rcheevos/blob/1376722fa59c223a7e7e79edc978e1c5fb6f74aa/src/hash/rc_hash_disc.c) is MD5 over the case-preserved BOOT2 path from `SYSTEM.CNF` followed by the executable bytes. The path excludes `cdrom0:`, leading backslashes and the ISO version suffix. The CLI targets conventional `AAAA_123.45` startups and [RiptOPL’s 64 MiB limit](https://github.com/NathanNeurotic/RiptOPL/blob/f372e27bb29ba3a0bb18e77b7af5348ace4afbbb/src/sources/rahash.cpp). An unsupported startup can still yield a reportable hash.
 
 - Identical images share one request. Different identities sharing a startup block the whole group. A legacy filename prefix that disagrees with BOOT2 blocks both names. Renaming a revision cannot change the embedded identity.
@@ -59,7 +61,7 @@ RiptOPL uses NULD as a runtime and bypasses its standalone launcher’s identifi
 
 ## Testing
 
-Run from the checkout after installation. Linux fixture generation needs a C compiler and `chdman` with `createdvd` support, for example Ubuntu 24.04's `mame-tools`. It downloads pinned test inputs into `.build/` and compares a synthetic PS2 disc with the upstream rcheevos test vector. Windows can use the same generated `.build/fixtures/` directory. Without it the eight real-tool representation cases skip.
+Run from the checkout after installation. Linux fixture generation needs a C compiler and `chdman` with `createdvd` support, for example Ubuntu 24.04's `mame-tools`. It downloads pinned test inputs into `.build/` and checks a synthetic ISO and a mixed-mode CUE against the upstream rcheevos test vector. Windows can use the same generated `.build/fixtures/` directory. Tests requiring generated fixtures skip when those files are absent.
 
 ```sh
 uv run --locked python tools/generate_fixtures.py

@@ -28,6 +28,9 @@ class Iso:
     def sector(self, lba: int) -> bytes:
         return self.read_at(lba * SECTOR, SECTOR)
 
+    def valid_volume_size(self, size: int) -> bool:
+        return size <= self.size
+
 
 class BlockImage(Iso):
     def __init__(self, raw: Iso):

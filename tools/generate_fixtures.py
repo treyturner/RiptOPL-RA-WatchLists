@@ -54,37 +54,57 @@ def reference():
         with ISO.open("ab") as output:
             output.write(bytes(2048))
     rc.rc_hash_init_default_cdreader()
+    check_hash(rc, ISO)
+    return rc
+
+
+def check_hash(rc, path):
     digest = ctypes.create_string_buffer(33)
     if (
-        not rc.rc_hash_generate_from_file(digest, 21, os.fsencode(ISO))
+        not rc.rc_hash_generate_from_file(digest, 21, os.fsencode(path))
         or digest.value.decode() != HASH
     ):
         raise RuntimeError(f"Unexpected rcheevos PS2 reference {digest.value!r}")
 
 
-def cd(mode):
-    data = ISO.read_bytes()
+def cd(mode, rc, audio_frames=0):
+    data = bytearray(ISO.read_bytes())
+    if audio_frames:
+        sectors = len(data) // 2048 + audio_frames
+        start = 16 * 2048 + 80
+        data[start : start + 8] = sectors.to_bytes(4, "little") + sectors.to_bytes(4, "big")
     binary = BUILD / "data.bin"
     with binary.open("wb") as stream:
         for pos in range(0, len(data), 2048):
             sector = data[pos : pos + 2048]
             if mode.endswith("2352"):
-                stream.write(b"\x00" + b"\xff" * 10 + bytes(4) + bytes([int(mode[4])]))
+                # rcheevos derives the first sector from the raw header's BCD time.
+                seconds, frame = divmod(150 + pos // 2048, 75)
+                msf = bytes((n // 10) * 16 + n % 10 for n in (*divmod(seconds, 60), frame))
+                stream.write(b"\x00" + b"\xff" * 10 + b"\x00" + msf + bytes([int(mode[4])]))
             if mode.startswith("MODE2") and not mode.endswith("2048"):
                 stream.write(b"\0\0\x08\0" * 2)
             stream.write(sector)
             stream.write(bytes(-stream.tell() % int(mode[6:])))
     cue = BUILD / "data.cue"
-    cue.write_text(f'FILE "data.bin" BINARY\n  TRACK 01 {mode}\n    INDEX 01 00:00:00\n')
+    name = mode.replace("/", "-") + ".chd"
+    tracks = f'FILE "data.bin" BINARY\n  TRACK 01 {mode}\n    INDEX 01 00:00:00\n'
+    if audio_frames:
+        name = "mixed.chd"
+        (BUILD / "audio.bin").write_bytes(bytes(audio_frames * 2352))
+        tracks += 'FILE "audio.bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n'
+    cue.write_text(tracks)
+    if audio_frames:
+        check_hash(rc, cue)
     subprocess.run(
-        ["chdman", "createcd", "-i", cue, "-o", OUT / (mode.replace("/", "-") + ".chd"), "-f"],
+        ["chdman", "createcd", "-i", cue, "-o", OUT / name, "-f"],
         check=True,
     )
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    reference()
+    rc = reference()
     ziso = download(
         "ziso.py",
         "https://raw.githubusercontent.com/NathanNeurotic/RiptOPL/e098e0b1c201f7c6c84b11a374e4daa3ca1531ce/tools/pc/ziso.py",
@@ -93,7 +113,8 @@ def main():
     subprocess.run([sys.executable, ziso, "-c", "1", "-a", "4", ISO, OUT / "test.zso"], check=True)
     subprocess.run(["chdman", "createdvd", "-i", ISO, "-o", OUT / "dvd.chd", "-f"], check=True)
     for mode in ["MODE1/2048", "MODE1/2352", "MODE2/2352", "MODE2/2336", "MODE2/2048"]:
-        cd(mode)
+        cd(mode, rc)
+    cd("MODE2/2352", rc, audio_frames=301)
 
 
 if __name__ == "__main__":
