@@ -43,9 +43,14 @@ class Volume:
             raise Unsupported("no ISO9660 primary volume")
         if pvd[128:132] != b"\0\x08\x08\0":
             raise Unsupported("expected 2048-byte sectors")
-        self.size = both(pvd, 80) * SECTOR
-        if not 17 * SECTOR <= self.size <= image.size:
-            raise ValueError("invalid volume size")
+        declared = both(pvd, 80) * SECTOR
+        if declared < 17 * SECTOR or not image.valid_volume_size(declared):
+            raise ValueError(
+                f"invalid volume size ({declared // SECTOR} declared, "
+                f"{image.size // SECTOR} readable sectors)"
+            )
+        # A mixed-mode disc may count audio in the PVD, never in file extents.
+        self.size = min(declared, image.size)
         self.root = self.extent(pvd[156:190], True)
         self.directories = {}
 
