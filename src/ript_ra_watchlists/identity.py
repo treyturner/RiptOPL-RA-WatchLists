@@ -95,10 +95,9 @@ class Volume:
         raise Unsupported(f"missing ISO file {name!r}")
 
 
-def identify(image: Iso) -> Identity:
-    volume = Volume(image)
+def boot_path(volume: Volume) -> bytes:
     start, size = volume.find(b"SYSTEM.CNF")
-    cnf = image.read_at(start, min(size, 2047)).split(b"\0", 1)[0]
+    cnf = volume.image.read_at(start, min(size, 2047)).split(b"\0", 1)[0]
     entries = re.findall(rb"^BOOT2\s*=\s*([^;\s]+)", cnf, re.MULTILINE)
     if not entries:
         raise Unsupported("no PS2 BOOT2 entry")
@@ -107,6 +106,12 @@ def identify(image: Iso) -> Identity:
     boot = entries[0].removeprefix(b"cdrom0:").lstrip(b"\\")
     if len(boot) > 63 or not boot.isascii():
         raise Unsupported("unsupported BOOT2 name")
+    return boot
+
+
+def identify(image: Iso) -> Identity:
+    volume = Volume(image)
+    boot = boot_path(volume)
     pos, length = volume.find(boot)
     # rcheevos includes the original boot path, preserving its case.
     digest = hashlib.md5(boot, usedforsecurity=False)
@@ -119,12 +124,14 @@ def identify(image: Iso) -> Identity:
     return game
 
 
-def check_prefix(filename: str, serial: str):
+def filename_startup(filename: str) -> str:
     # Match RiptOPL's positional legacy-name test, even for malformed prefixes.
-    if (
-        len(filename) >= 17
-        and filename[4] == "_"
-        and filename[8] == filename[11] == "."
-        and filename[:11] != serial
-    ):
-        raise NamingConflict(f"filename startup {filename[:11]!r} differs from BOOT2 {serial}")
+    if len(filename) >= 17 and filename[4] == "_" and filename[8] == filename[11] == ".":
+        return filename[:11]
+    return ""
+
+
+def check_prefix(filename: str, serial: str):
+    prefix = filename_startup(filename)
+    if prefix and prefix != serial:
+        raise NamingConflict(f"filename startup {prefix!r} differs from BOOT2 {serial}")
