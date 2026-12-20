@@ -24,6 +24,7 @@ def main(argv=None):
         prog="ript-ra-watchlists",
         allow_abbrev=False,
         description="Prepare PS2 watchlists using the private xeRAbora Test Mode companion.",
+        epilog="Filters are additive. Images matching any --serial or --substring are selected once.",
     )
     parser.add_argument(
         "--root",
@@ -47,7 +48,7 @@ def main(argv=None):
         action="append",
         type=substring,
         metavar="TEXT",
-        help="require every substring in the filename (repeatable, case-insensitive)",
+        help="match any listed substring in the filename (repeatable, case-insensitive)",
     )
     parser.add_argument(
         "--dry-run",

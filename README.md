@@ -31,7 +31,7 @@ Point `--root` at the folder containing `CD/`, `DVD/` or both. Only ISO, ZSO and
 ```sh
 uv run --locked ript-ra-watchlists --root /mnt/opl --dry-run --verbose
 uv run --locked ript-ra-watchlists --root /mnt/opl
-uv run --locked ript-ra-watchlists --root /mnt/opl --substring "warriors" --substring "(USA)" --refresh
+uv run --locked ript-ra-watchlists --root /mnt/opl --serial SLUS_203.12 --substring golf --substring tennis --refresh
 ```
 
 **Windows PowerShell**
@@ -41,14 +41,14 @@ uv run --locked ript-ra-watchlists --root 'E:\'
 uv run --locked ript-ra-watchlists --root 'E:\' --serial SLUS_200.79 --serial SLUS_280.62 --refresh
 ```
 
-Filters are case-insensitive. When combined, a game must match **any listed serial** and **every filename substring**. The CLI checks both folders for conflicting startups before writing.
+Filters are case-insensitive and additive. The Linux refresh example selects images with serial `SLUS_203.12` **or** filenames containing `golf` **or** `tennis`. Each matching image is selected once. The CLI checks both folders for conflicting startups before writing.
 
 By default, each scan saves `YYYY-MM-DD_HH-mm-ss.csv` in the current directory using local start time. It includes one row per candidate with available hashes, results, reasons and NULD limits.
 
 | Option | Effect |
 | --- | --- |
 | `--serial CODE` | Select a BOOT2 serial such as `SLUS_200.79`. Repeat to include more serials. |
-| `--substring TEXT` | Require literal text anywhere in the filename, including the extension. Repeat to narrow the selection. |
+| `--substring TEXT` | Match literal text anywhere in the filename, including the extension. Repeat to include more titles. |
 | `--dry-run` | Preview locally without network requests or writes, including CSV. |
 | `--verbose` | Print each recognized startup and RA hash. |
 | `--csv FILE` | Choose a .csv path outside `RA/` instead. An existing report at that path is replaced. |

@@ -47,6 +47,7 @@ def test_export_help(capsys):
     assert exc.value.code == 0
     output = capsys.readouterr()
     help_text = " ".join(output.out.split())
+    assert "any --serial or --substring" in help_text
     assert "--export-games FILE" in help_text
     assert "--no-csv" in help_text and "YYYY-MM-DD_HH-mm-ss.csv" in help_text
     assert "temporary softcore-only workaround for older RiptOPL/NULD kits" in help_text
@@ -306,10 +307,11 @@ def test_csv_changed_while_scanning(root, write_iso, requests, monkeypatch, caps
 def test_repeated_filters_refresh_only_selected(root, write_iso, requests, monkeypatch):
     from ript_ra_watchlists import library
 
-    write_iso(root / "CD" / "Dynasty Warriors (USA).iso", "SLUS_200.79")
+    write_iso(root / "CD" / "Final Fantasy X.iso", "SLUS_203.12")
+    write_iso(root / "CD" / "Golf.iso", "SLUS_200.01")
     write_iso(root / "DVD" / "SLUS_280.62.Dance Factory (USA).iso", "SLUS_280.62")
-    write_iso(root / "DVD" / "Other (USA).iso", "SLUS_200.01")
-    write_iso(root / "CD" / "Other (Japan).iso", "SLUS_200.02")
+    write_iso(root / "DVD" / "Tennis.iso", "SLUS_200.02")
+    write_iso(root / "DVD" / "Other.iso", "SLUS_200.03")
     assert run(root) == 0
     requests.clear()
     original = library.identify
@@ -325,17 +327,17 @@ def test_repeated_filters_refresh_only_selected(root, write_iso, requests, monke
     games = root / "games"
     args = [
         "--serial",
-        "slus_200.79",
+        "slus_203.12",
         "--serial",
         "SLUS_280.62",
         "--serial",
-        "SLUS_200.02",
+        "SLUS_200.01",
         "--serial",
         "SLUS_280.62",
         "--substring",
-        "(usa)",
+        "golf",
         "--substring",
-        ".ISO",
+        "TENNIS",
         "--refresh",
         "--csv",
         str(report),
@@ -343,7 +345,7 @@ def test_repeated_filters_refresh_only_selected(root, write_iso, requests, monke
         str(games),
     ]
     assert run(root, *args) == 0
-    selected = ["SLUS_200.79", "SLUS_280.62"]
+    selected = ["SLUS_203.12", "SLUS_200.01", "SLUS_280.62", "SLUS_200.02"]
     assert hashed == selected
     assert [serial for _, serial in requests] == selected
     assert [line.split()[0] for line in games.read_text().splitlines()] == selected
@@ -352,17 +354,23 @@ def test_repeated_filters_refresh_only_selected(root, write_iso, requests, monke
     ]
 
 
-def test_substring_only_uses_filename_and_all_terms(root, write_iso, requests, capsys):
+def test_substring_matches_any_term_in_filename_once(root, write_iso, requests, capsys):
     write_iso(root / "CD" / "Straße (USA).iso", "SLUS_200.01")
     write_iso(root / "CD" / "Straße (Japan).iso", "SLUS_200.02")
     write_iso(root / "DVD" / "Other (USA).iso", "SLUS_200.03")
     (root / "DVD" / "unrelated.iso").touch()
     assert run(root, "--substring", "STRASSE", "--substring", "usa", "--dry-run") == 0
     out = capsys.readouterr().out
-    assert "would request=1" in out and "Japan" not in out and "Other" not in out
+    assert "would request=3" in out and "Japan" in out and "Other" in out
     assert not requests and not (root / "RA").exists()
     assert run(root, "--substring", "DVD") == 0
     assert "No images matched" in capsys.readouterr().out and not requests
+
+
+def test_serial_still_matches_when_no_filename_matches(root, write_iso, requests):
+    write_iso(root / "DVD" / "Final Fantasy X.iso", "SLUS_203.12")
+    assert run(root, "--serial", "slus_203.12", "--substring", "golf") == 0
+    assert [serial for _, serial in requests] == ["SLUS_203.12"]
 
 
 @pytest.mark.parametrize("name", ["unprefixed.iso", "SLUS_900.01.wrong.iso"])
