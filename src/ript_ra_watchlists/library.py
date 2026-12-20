@@ -36,14 +36,19 @@ def discover(root: Path):
     )
 
 
+def matches_filename(path, substrings):
+    name = path.name.casefold()
+    return any(term in name for term in substrings)
+
+
 def select(paths, serials, substrings):
     """Also retain unselected paths that could collide with a selected startup."""
     if not serials and not substrings:
         return paths, {}
-    names = {p for p in paths if all(term in p.name.casefold() for term in substrings)}
-    if not names:
+    names = {p for p in paths if matches_filename(p, substrings)}
+    if not names and not serials:
         return [], {}
-    if not serials and len(names) == len(paths):
+    if len(names) == len(paths):
         return paths, {}
 
     selected = []
@@ -51,7 +56,7 @@ def select(paths, serials, substrings):
     print(f"Checking startup codes across {len(paths)} candidates for conflicts", flush=True)
     for path in paths:
         prefix = filename_startup(path.name).upper()
-        if path in names and (not serials or prefix in serials):
+        if path in names or prefix in serials:
             # Inventory verifies BOOT2 and reports errors for these paths.
             selected.append(path)
             continue
@@ -61,13 +66,13 @@ def select(paths, serials, substrings):
             with open_image(path) as image:
                 startup = boot_path(Volume(image)).decode("ascii").upper()
         except MissingLibrary:
-            if path in names:
+            if serials:
                 selected.append(path)
                 continue
             startup = ""
         except (OSError, ValueError):
             startup = ""
-        if path in names and startup in serials:
+        if startup in serials:
             selected.append(path)
         else:
             for key in {startup, prefix} - {""}:
@@ -90,7 +95,7 @@ def check_peers(game, paths):
             )
 
 
-def inventory(report, verbose, peers, serials):
+def inventory(report, verbose, peers, serials, substrings):
     seen = {}
     groups = defaultdict(list)
     blocked = {}
@@ -118,7 +123,11 @@ def inventory(report, verbose, peers, serials):
             except NamingConflict:
                 blocked[path.name[:11].upper()] = blocked[game.serial.upper()] = path
                 raise
-            if serials and game.serial.upper() not in serials:
+            if (
+                serials
+                and game.serial.upper() not in serials
+                and not matches_filename(path, substrings)
+            ):
                 raise NamingConflict("startup changed during scan")
             groups[game.serial.upper()].append(row)
         except NamingConflict as exc:
@@ -276,7 +285,8 @@ class Batch:
         if not paths and (self.serials or self.substrings):
             print("No images matched the filters.")
         self.report.rows = [Candidate(path) for path in paths]
-        for row, *duplicates in inventory(self.report, self.verbose, peers, self.serials):
+        groups = inventory(self.report, self.verbose, peers, self.serials, self.substrings)
+        for row, *duplicates in groups:
             try:
                 self.process(row)
             except NamingConflict as exc:
