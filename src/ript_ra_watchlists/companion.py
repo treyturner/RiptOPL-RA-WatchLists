@@ -12,7 +12,7 @@ PROJECT = "ript-ra-watchlists"
 HOST = "127.0.0.1"
 UI_PORT = 28280
 UDP_PORT = 28194
-VERSION = "2.6.0"
+VERSION = "2.8.0"
 UI = f"http://{HOST}:{UI_PORT}/"
 
 

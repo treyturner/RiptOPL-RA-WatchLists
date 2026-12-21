@@ -36,7 +36,7 @@ def test_refuse_before_post(state, monkeypatch, key, field, value):
 
 
 def test_reject_previous_batch_version_before_changing_mode(monkeypatch, state):
-    state["version"] = "2.5.0"
+    state["version"] = "2.6.0"
     monkeypatch.setattr(c, "request", lambda path: state)
     with pytest.raises(c.Incompatible, match="Expected xeRAbora"):
         c.preflight()

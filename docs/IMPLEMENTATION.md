@@ -18,7 +18,7 @@ The [PS2 RA hash](https://github.com/RetroAchievements/rcheevos/blob/1376722fa59
 
 ## Batch companion
 
-Compose pins xeRAbora v2.6.0 by digest. UDP requests to loopback port 28194 use packet-source replies through Docker NAT. The UI relay on loopback port 28280 lets the server accept local settings changes. Keep the supplied ports, project and private configuration volume. When upgrading from the old stack, run `docker compose down` before starting the new one. Adding `-v` deletes the stored configuration.
+Compose pins xeRAbora v2.8.0 by digest. UDP requests to loopback port 28194 use packet-source replies through Docker NAT. The UI relay on loopback port 28280 lets the server accept local settings changes. Keep the supplied ports, project and private configuration volume. When upgrading from the old stack, run `docker compose down` before starting the new one. Adding `-v` deletes the stored configuration.
 
 Identification changes the companion’s current game. The CLI checks the dedicated services, login, version and safety state, enables Test Mode and rechecks before identification. It sends only discovery, identification and download requests. Run one batch at a time and leave the settings unchanged until completion. The gameplay companion can remain online with its own ports and storage.
 

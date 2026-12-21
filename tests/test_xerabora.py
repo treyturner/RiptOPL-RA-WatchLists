@@ -16,7 +16,7 @@ def padded(packet):
 
 def test_discovery_rejects_previous_batch_version(monkeypatch):
     monkeypatch.setattr(companion, "preflight", lambda: None)
-    monkeypatch.setattr(x, "exchange", lambda *_: b"RAO1 OK xerabora/2.5.0")
+    monkeypatch.setattr(x, "exchange", lambda *_: b"RAO1 OK xerabora/2.6.0")
     with pytest.raises(companion.Incompatible, match="UDP discovery"):
         x.discover()
 
